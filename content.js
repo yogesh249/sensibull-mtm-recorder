@@ -159,7 +159,7 @@ canvas{width:100%;height:380px;display:block}
   /* ---------- records table ---------- */
   function renderTable(wrap, rows, onDelete, opts) {
     opts = opts || {};
-    const scope = opts.showExpiry ? '' : ' for this expiry';
+    const scope = opts.scope !== undefined ? opts.scope : opts.showExpiry ? '' : ' for this expiry';
     wrap.textContent = '';
     const title = document.createElement('div');
     title.className = 'info';
@@ -242,8 +242,9 @@ canvas{width:100%;height:380px;display:block}
     let saved = [];
     try { saved = await store.getAll(); } catch (e) {}
     const det = detectExpiries();
+    const pageExp = getPageExpiry();
     const savedExp = saved.filter((r) => r.symbol === symbol).map((r) => r.expiry);
-    const list = [...new Set([...det.all, ...det.priority, ...savedExp])].sort();
+    const list = [...new Set([...(pageExp ? [pageExp] : []), ...det.all, ...det.priority, ...savedExp])].sort();
     const todayIso = fmtLocalInput(new Date()).slice(0, 10);
     exp.innerHTML = '';
     list.forEach((iso) => {
@@ -256,7 +257,7 @@ canvas{width:100%;height:380px;display:block}
     oo.value = '__other__';
     oo.textContent = 'Other date…';
     exp.appendChild(oo);
-    const def = det.priority[0] || list.find((d) => d >= todayIso) || list[list.length - 1] || '__other__';
+    const def = pageExp || det.priority[0] ||list.find((d) => d >= todayIso) || list[list.length - 1] || '__other__';
     exp.value = def;
     const syncOther = () => { otherWrap.hidden = exp.value !== '__other__'; };
     syncOther();
@@ -575,17 +576,83 @@ canvas{width:100%;height:380px;display:block}
     $('close').focus();
   }
 
+  /* ---------- current expiry from the page ----------
+     Sensibull's class names are generated and change on every deploy, so nothing
+     here depends on them. Order: (1) structural XPath (no classes), (2) stable
+     semantic classes (.primary-container / .sn-page--builder) + date-shaped text. */
+  const EXPIRY_XPATH = '/html/body/div[1]/div/div[1]/div/div/div/div[2]/div[3]/div[3]/div[1]/div';
+
+  function parseExpiryText(text) {
+    if (!text) return null;
+    text = String(text).trim().slice(0, 80);
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const lo = today.getTime() - 864e5;
+    const hi = today.getTime() + 400 * 864e5;
+    const make = (d, mo, y) => {
+      d = +d;
+      let year;
+      if (y) { year = +y; if (year < 100) year += 2000; }
+      else {
+        year = today.getFullYear();
+        if (new Date(year, mo, d).getTime() < lo) year++;
+      }
+      const dt = new Date(year, mo, d);
+      if (dt.getMonth() !== mo || dt.getDate() !== d) return null;
+      const t = dt.getTime();
+      if (t < lo || t > hi) return null;
+      return `${year}-${pad(mo + 1)}-${pad(d)}`;
+    };
+    const mons = 'jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec';
+    let m = new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?[\\s-]*(${mons})[a-z]*(?:[\\s,'-]*(\\d{4}|\\d{2})(?![\\d:]))?`, 'i').exec(text);
+    if (m) { const r = make(m[1], MONTHS[m[2].toLowerCase()], m[3]); if (r) return r; }
+    m = new RegExp(`\\b(${mons})[a-z]*[\\s-]*(\\d{1,2})(?:st|nd|rd|th)?(?:[\\s,'-]+(\\d{4}|\\d{2})(?![\\d:]))?`, 'i').exec(text);
+    if (m) { const r = make(m[2], MONTHS[m[1].toLowerCase()], m[3]); if (r) return r; }
+    m = /\b(20\d{2})-(\d{2})-(\d{2})\b/.exec(text);
+    if (m) return make(m[3], +m[2] - 1, m[1]);
+    return null;
+  }
+
+  function getPageExpiry() {
+    try {
+      const n = document.evaluate(EXPIRY_XPATH, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
+      if (n && !n.closest('#' + WRAP_ID)) {
+        const r = parseExpiryText(n.textContent);
+        if (r) return r;
+      }
+    } catch (e) {}
+    try {
+      const roots = [document.querySelector('.primary-container'), document.querySelector('.sn-page--builder')].filter(Boolean);
+      for (const root of roots) {
+        const els = root.querySelectorAll('p, span, div, button');
+        for (const el of els) {
+          if (el.children.length) continue;
+          if (el.closest('#' + WRAP_ID)) continue;
+          const t = (el.textContent || '').trim();
+          if (!t || t.length > 30) continue;
+          const r = parseExpiryText(t);
+          if (r) return r;
+        }
+      }
+    } catch (e) {}
+    return null;
+  }
+
   /* ---------- main-page records table ---------- */
+  const currentKey = () => getSymbol() + '|' + (getPageExpiry() || '');
   async function renderPageTable() {
     const wrap = document.getElementById(WRAP_ID);
     if (!wrap) return;
     const host = wrap.querySelector('#smtm-page-table');
     if (!host || !host.shadowRoot) return;
     const symbol = getSymbol();
-    wrap.dataset.sym = symbol;
+    const expiry = getPageExpiry();
+    wrap.dataset.key = symbol + '|' + (expiry || '');
     let all = [];
     try { all = await store.getAll(); } catch (e) { return; }
-    const rows = all.filter((r) => r.symbol === symbol).sort((a, b) => b.ts - a.ts);
+    let rows = all.filter((r) => r.symbol === symbol);
+    if (expiry) rows = rows.filter((r) => r.expiry === expiry);
+    rows.sort((a, b) => b.ts - a.ts);
     const box = host.shadowRoot.getElementById('box');
     renderTable(box, rows, async (id) => {
       try {
@@ -593,7 +660,9 @@ canvas{width:100%;height:380px;display:block}
         await store.setAll(cur.filter((r) => r.id !== id));
       } catch (e) {}
       renderPageTable();
-    }, { showExpiry: true });
+    }, expiry
+      ? { showExpiry: false, scope: ` for ${fmtExpiry(expiry)}` }
+      : { showExpiry: true, scope: ' (current expiry not detected on page, showing all expiries)' });
   }
   try {
     chrome.storage.onChanged.addListener((ch, area) => {
@@ -623,7 +692,10 @@ canvas{width:100%;height:380px;display:block}
       if (wrap) wrap.remove();
       return;
     }
-    if (wrap && anchor.nextElementSibling === wrap) return;
+    if (wrap && anchor.nextElementSibling === wrap) {
+      if (wrap.dataset.key !== currentKey()) renderPageTable();
+      return;
+    }
     if (!document.getElementById(STYLE_ID)) {
       const st = document.createElement('style');
       st.id = STYLE_ID;
@@ -651,7 +723,7 @@ canvas{width:100%;height:380px;display:block}
       renderPageTable();
     }
     anchor.insertAdjacentElement('afterend', wrap);
-    if (wrap.dataset.sym !== getSymbol()) renderPageTable();
+    if (wrap.dataset.key !== currentKey()) renderPageTable();
   }
 
   let timer = null;

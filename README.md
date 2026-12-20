@@ -21,7 +21,6 @@ history or Ctrl+Shift+Del does not touch it. It is removed only if you remove th
 clear its storage manually. Use Export JSON as a backup.
 
 ## Notes
-- Expiry list is detected by scanning the page for dates, plus expiries you saved before.
+- Current expiry is read from the page expiry selector (structural XPath first, then stable-class fallback, so Sensibull class-name changes do not break it). The main-page table shows only that expiry.
   If the right one is missing, choose **Other date...** and pick it.
 - Record fields: date/time, symbol, expiry, expiry profit, MTM, India VIX.
-"# sensibull-mtm-recorder" 
