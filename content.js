@@ -93,7 +93,7 @@
 
   /* ---------- styles ---------- */
   const PAGE_CSS = `
-#${WRAP_ID}{display:block;width:100%;padding:8px 12px;box-sizing:border-box}
+#${WRAP_ID}{display:block;width:100%;min-width:0;max-width:100%;contain:inline-size;padding:8px 12px;box-sizing:border-box}
 #${WRAP_ID} button{cursor:pointer;font:600 13px/1.2 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;color:#fff;background:#2563eb;border:0;border-radius:8px;padding:9px 14px}
 #${WRAP_ID} button:hover{background:#1d4ed8}
 `;
@@ -170,7 +170,7 @@ canvas{width:100%;height:380px;display:block}
     box.className = 'tablebox';
     const table = document.createElement('table');
     const thead = table.createTHead().insertRow();
-    (opts.showExpiry ? ['Date / time', 'Expiry', 'MTM', 'Expiry profit', 'India VIX', ''] : ['Date / time', 'MTM', 'Expiry profit', 'India VIX', '']).forEach((h) => {
+    (opts.showExpiry ? ['Date / time', 'Expiry', 'MTM', 'Expiry profit', 'India VIX', 'NIFTY', ''] : ['Date / time', 'MTM', 'Expiry profit', 'India VIX', 'NIFTY', '']).forEach((h) => {
       const th = document.createElement('th');
       th.textContent = h;
       thead.appendChild(th);
@@ -189,6 +189,7 @@ canvas{width:100%;height:380px;display:block}
       cell(fmtNum(r.mtm), r.mtm >= 0 ? 'pos' : 'neg');
       cell(fmtNum(r.expiryProfit), r.expiryProfit >= 0 ? 'pos' : 'neg');
       cell(Number.isFinite(r.vix) ? fmtNum(r.vix) : '-');
+      cell(Number.isFinite(r.nifty) ? fmtNum(r.nifty) : '-');
       const td = tr.insertCell();
       const b = document.createElement('button');
       b.className = 'del';
@@ -222,6 +223,7 @@ canvas{width:100%;height:380px;display:block}
       <label>Expiry profit<input type="number" step="any" inputmode="decimal" id="ep" placeholder="e.g. 12500 or -3000"></label>
       <label>MTM<input type="number" step="any" inputmode="decimal" id="mtm" placeholder="e.g. 4200 or -1800"></label>
       <label>India VIX<input type="number" step="any" inputmode="decimal" id="vix" placeholder="e.g. 13.45"></label>
+      <label>NIFTY<input type="number" step="any" inputmode="decimal" id="nifty" placeholder="e.g. 25450.35"></label>
       <div class="msg" id="msg" aria-live="polite"></div>
       <div id="tblwrap"></div>
     </div>
@@ -234,10 +236,15 @@ canvas{width:100%;height:380px;display:block}
 </div>`;
     const $ = (id) => root.getElementById(id);
     const dt = $('dt'), exp = $('exp'), otherWrap = $('otherWrap'), expOther = $('expOther');
-    const ep = $('ep'), mtm = $('mtm'), vix = $('vix'), msg = $('msg');
+    const ep = $('ep'), mtm = $('mtm'), vix = $('vix'), nifty = $('nifty'), msg = $('msg');
     const setMsg = (t, cls) => { msg.textContent = t; msg.className = 'msg ' + (cls || ''); };
 
     dt.value = fmtLocalInput(new Date());
+    const fillNifty = () => {
+      const v = getPageNifty();
+      nifty.value = v === null ? '' : String(v);
+    };
+    fillNifty();
 
     let saved = [];
     try { saved = await store.getAll(); } catch (e) {}
@@ -294,13 +301,16 @@ canvas{width:100%;height:380px;display:block}
       if (!Number.isFinite(vals[0])) return setMsg('Enter expiry profit (a number).', 'err');
       if (!Number.isFinite(vals[1])) return setMsg('Enter MTM (a number).', 'err');
       if (!Number.isFinite(vals[2])) return setMsg('Enter India VIX (a number).', 'err');
+      const niftyVal = nifty.value.trim() === '' ? NaN : Number(nifty.value);
+      if (!Number.isFinite(niftyVal) || niftyVal <= 0) return setMsg('Enter NIFTY (a number).', 'err');
       try {
         const all = await store.getAll();
-        all.push({ id: uid(), ts, symbol, expiry, expiryProfit: vals[0], mtm: vals[1], vix: vals[2], savedAt: Date.now() });
+        all.push({ id: uid(), ts, symbol, expiry, expiryProfit: vals[0], mtm: vals[1], vix: vals[2], nifty: niftyVal, savedAt: Date.now() });
         await store.setAll(all);
         const n = all.filter((r) => r.symbol === symbol && r.expiry === expiry).length;
         setMsg(`Saved. ${n} record${n === 1 ? '' : 's'} for ${fmtExpiry(expiry)}.`, 'ok');
         ep.value = ''; mtm.value = ''; vix.value = '';
+        fillNifty();
         refreshTable();
         dt.value = fmtLocalInput(new Date());
       } catch (e) {
@@ -431,6 +441,7 @@ canvas{width:100%;height:380px;display:block}
         'MTM: ' + fmtNum(s.p.mtm),
         'Expiry profit: ' + fmtNum(s.p.expiryProfit),
         'India VIX: ' + (Number.isFinite(s.p.vix) ? fmtNum(s.p.vix) : '-'),
+        'NIFTY: ' + (Number.isFinite(s.p.nifty) ? fmtNum(s.p.nifty) : '-'),
       ];
       lines.forEach((l, i) => {
         if (i) tip.appendChild(document.createElement('br'));
@@ -539,8 +550,8 @@ canvas{width:100%;height:380px;display:block}
         if (!arr) throw new Error('No records array found in file.');
         const key = (r) => `${r.symbol}|${r.ts}|${r.expiry}`;
         const cur = await store.getAll();
-        const seen = new Set(cur.map(key));
-        let added = 0, skipped = 0;
+        const seen = new Map(cur.map((r) => [key(r), r]));
+        let added = 0, updated = 0, skipped = 0;
         arr.forEach((r) => {
           const rec = {
             id: typeof r.id === 'string' ? r.id : uid(),
@@ -550,12 +561,20 @@ canvas{width:100%;height:380px;display:block}
             expiryProfit: Number(r.expiryProfit),
             mtm: Number(r.mtm),
             vix: r.vix === null || r.vix === undefined || r.vix === '' ? null : Number(r.vix),
+            nifty: Number(r.nifty) > 0 ? Number(r.nifty) : null,
             savedAt: Number(r.savedAt) || Date.now(),
           };
           const valid = Number.isFinite(rec.ts) && /^\d{4}-\d{2}-\d{2}$/.test(rec.expiry || '') &&
             Number.isFinite(rec.expiryProfit) && Number.isFinite(rec.mtm) && (rec.vix === null || Number.isFinite(rec.vix));
-          if (!valid || seen.has(key(rec))) { skipped++; return; }
-          seen.add(key(rec));
+          if (!valid) { skipped++; return; }
+          const old = seen.get(key(rec));
+          if (old) {
+            // Existing record: only fill a missing NIFTY, never overwrite anything.
+            if (rec.nifty !== null && !(Number(old.nifty) > 0)) { old.nifty = rec.nifty; updated++; }
+            else skipped++;
+            return;
+          }
+          seen.set(key(rec), rec);
           cur.push(rec);
           added++;
         });
@@ -563,7 +582,7 @@ canvas{width:100%;height:380px;display:block}
         all = cur;
         redraw();
         refreshTbl();
-        setMsg(`Imported ${added} new record${added === 1 ? '' : 's'}, skipped ${skipped} (duplicate or invalid).`, 'ok');
+        setMsg(`Imported ${added} new record${added === 1 ? '' : 's'}, added NIFTY to ${updated}, skipped ${skipped} (unchanged or invalid).`, 'ok');
       } catch (err) {
         setMsg('Import failed: ' + (err && err.message ? err.message : err), 'err');
       }
@@ -638,6 +657,23 @@ canvas{width:100%;height:380px;display:block}
     return null;
   }
 
+  /* ---------- NIFTY spot from the page ----------
+     XPath of the NIFTY spot element. If it stops matching, the NIFTY
+     field stays blank and is typed by hand (no guessing). */
+  const NIFTY_XPATH = '/html/body/div[1]/div/div[1]/div/div/div/div[1]/div[1]/div/div/div/div/div[1]/span[2]';
+
+  function getPageNifty() {
+    if (!NIFTY_XPATH || getSymbol() !== 'NIFTY') return null;
+    try {
+      const n = document.evaluate(NIFTY_XPATH, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
+      const m = n && /\d{1,2},?\d{3}(?:\.\d+)?/.exec(n.textContent || '');
+      const v = m ? Number(m[0].replace(/,/g, '')) : NaN;
+      return v > 10000 && v < 100000 ? v : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
   /* ---------- main-page records table ---------- */
   const currentKey = () => getSymbol() + '|' + (getPageExpiry() || '');
   async function renderPageTable() {
@@ -670,6 +706,113 @@ canvas{width:100%;height:380px;display:block}
     });
   } catch (e) {}
 
+  /* ---------- NIFTY / India VIX range lines ----------
+     Line start = lowest value seen, line end = highest. Uses only the saved
+     records of the expiry currently selected on the page. */
+  const RANGE_XPATH = '/html/body/div[1]/div/div[1]/div/div/div/div[2]/div[1]/div[2]';
+  const RANGE_ID = 'smtm-range';
+  const RANGE_CSS = `
+:host{font:12px/1.3 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif}
+*{box-sizing:border-box}
+.row{padding:4px 8px;min-width:0;overflow-wrap:anywhere}
+.head,.ends{display:flex;flex-wrap:wrap;gap:2px 10px}
+.ends{justify-content:space-between;opacity:.7}
+.name{font-weight:700}
+.open{color:#d97706;font-weight:600}
+.cur{color:#2563eb;font-weight:600}
+.plot{position:relative;height:16px;margin:0 6px}
+.track{position:absolute;left:0;right:0;top:6px;height:4px;border-radius:2px;background:#94a3b8}
+.dot{position:absolute;top:2px;width:12px;height:12px;margin-left:-6px;border-radius:50%}
+.dot.open{background:#fff;border:3px solid #d97706}
+.dot.cur{background:#2563eb;border:2px solid #fff}
+`;
+
+  let rangeRecords = null;
+  async function loadRangeRecords() {
+    try { rangeRecords = await store.getAll(); } catch (e) { return; }
+    renderRange();
+  }
+
+  function rangeStats(records, field, live) {
+    const pts = records.filter((r) => Number.isFinite(r[field])).sort((a, b) => a.ts - b.ts);
+    if (!pts.length) return null;
+    const last = pts[pts.length - 1][field];
+    const current = live === null ? last : live;
+    const values = pts.map((r) => r[field]).concat(current);
+    return { min: Math.min(...values), max: Math.max(...values), open: pts[0][field], current, isLive: live !== null };
+  }
+
+  function rangeRow(name, st) {
+    if (!st) return `<div class="row"><span class="name">${name}</span><span>No saved values for this expiry yet.</span></div>`;
+    const pos = (v) => (st.max === st.min ? 50 : ((v - st.min) / (st.max - st.min)) * 100);
+    const label = st.isLive ? 'Current' : 'Last';
+    const dot = (cls, text, v) => `<span class="dot ${cls}" style="left:${pos(v).toFixed(2)}%" title="${text} ${fmtNum(v)}"></span>`;
+    return `<div class="row">
+<div class="head"><span class="name">${name}</span><span class="open">\u25CB Open ${fmtNum(st.open)}</span><span class="cur">\u25CF ${label} ${fmtNum(st.current)}</span></div>
+<div class="plot"><div class="track"></div>${dot('open', 'Open', st.open)}${dot('cur', label, st.current)}</div>
+<div class="ends"><span>Min ${fmtNum(st.min)}</span><span>Max ${fmtNum(st.max)}</span></div></div>`;
+  }
+
+  function renderRange() {
+    const host = document.getElementById(RANGE_ID);
+    if (!host || !host.shadowRoot || !rangeRecords) return;
+    const symbol = getSymbol();
+    const expiry = getPageExpiry();
+    const records = rangeRecords.filter((r) => r.symbol === symbol && r.expiry === expiry);
+    const html = expiry
+      ? `<div class="row">Expiry: ${fmtExpiry(expiry)}</div>` +
+        rangeRow('NIFTY', rangeStats(records, 'nifty', getPageNifty())) +
+        rangeRow('India VIX', rangeStats(records, 'vix', null))
+      : '<div class="row">Expiry not detected on the page.</div>';
+    const box = host.shadowRoot.getElementById('rows');
+    if (host._html !== html) { host._html = html; box.innerHTML = html; }
+  }
+
+  function ensureRange() {
+    let host = document.getElementById(RANGE_ID);
+    let target = null;
+    if (location.pathname.startsWith('/option-strategy-builder')) {
+      try {
+        target = document.evaluate(RANGE_XPATH, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
+      } catch (e) {}
+    }
+    if (!target) {
+      if (host) host.remove();
+      return;
+    }
+    if (!host) {
+      // custom tag: does not shift the div[n] positions used by the XPaths
+      host = document.createElement('smtm-range');
+      host.id = RANGE_ID;
+      // contain:inline-size = our content can never widen the column
+      host.style.cssText = 'display:block;width:100%;min-width:0;max-width:100%;contain:inline-size;box-sizing:border-box;align-self:stretch;grid-column:1/-1;overflow:hidden';
+      host.attachShadow({ mode: 'open' }).innerHTML = `<style>${RANGE_CSS}</style><div id="rows"></div>`;
+    }
+    // Page styles are never changed. If the box places children side by side,
+    // go after it (or after an ancestor) where elements stack vertically.
+    const stacks = (el) => {
+      const cs = getComputedStyle(el);
+      if (cs.display.includes('flex')) return cs.flexDirection.startsWith('column');
+      return !cs.display.includes('grid');
+    };
+    if (stacks(target)) {
+      if (host.parentElement !== target) target.appendChild(host);
+    } else {
+      let node = target;
+      while (node.parentElement && node.parentElement !== document.body && !stacks(node.parentElement)) node = node.parentElement;
+      const placed = host.parentElement === node.parentElement && node.compareDocumentPosition(host) & Node.DOCUMENT_POSITION_FOLLOWING;
+      if (!placed) node.insertAdjacentElement('afterend', host);
+    }
+    renderRange();
+  }
+
+  try {
+    chrome.storage.onChanged.addListener((ch, area) => {
+      if (area === 'local' && ch[STORE_KEY]) loadRangeRecords();
+    });
+  } catch (e) {}
+  loadRangeRecords();
+
   /* ---------- button injection ---------- */
   function findAnchor() {
     for (const s of ANCHOR_SELECTORS) {
@@ -682,6 +825,7 @@ canvas{width:100%;height:380px;display:block}
   }
 
   function ensureButton() {
+    ensureRange();
     let wrap = document.getElementById(WRAP_ID);
     if (!location.pathname.startsWith('/option-strategy-builder')) {
       if (wrap) wrap.remove();
