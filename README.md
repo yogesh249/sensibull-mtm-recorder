@@ -1,26 +1,67 @@
 # Sensibull MTM & Expiry Profit Recorder
 
-Chrome (Manifest V3) extension for https://web.sensibull.com/option-strategy-builder
+Chrome extension (Manifest V3) for the Sensibull option strategy builder (`https://web.sensibull.com/option-strategy-builder`). Version 1.2.2.
 
-## Install
-1. Unzip this folder.
-2. Open `chrome://extensions`, turn on **Developer mode**.
-3. Click **Load unpacked** and pick the unzipped folder.
-4. Open the Sensibull option strategy builder (e.g. `?instrument_symbol=NIFTY`). Refresh if it was already open.
+## Features
 
-## Use
-- A **Record MTM and expiry Profit** button appears right after `#acr-history`
-  (fallback: `#acr-open`, then the Greeks table row).
-- Click it: set date/time (defaults to now), pick expiry, enter Expiry profit, MTM and India VIX, then **Save**.
-- **Show graph** opens a second modal: date/time on X, MTM on Y, for the selected expiry. Hover a point for details.
-- Graph modal also has **Export JSON backup** and **Import JSON**.
+- **Record MTM and expiry Profit** button: saves date and time, expiry, expiry profit, MTM, India VIX and NIFTY.
+- **NIFTY auto-fill:** read from the page when the record box opens and after each save. You can edit it before saving. MTM, expiry profit and India VIX are typed by hand.
+- **Records table** for the current expiry, with delete.
+- **Graph** of MTM against time for the selected expiry. The tooltip shows expiry profit, India VIX and NIFTY.
+- **NIFTY and India VIX range lines** for the expiry selected on the page:
+  - Line start and end: lowest and highest value
+  - Open: value in the earliest record of that expiry
+  - Current: live NIFTY from the page. If it cannot be read, and always for India VIX, the last saved value is shown as "Last".
+- **Export / Import** of records as JSON.
 
-## Storage
-Records live in `chrome.storage.local` (with `unlimitedStorage`). Clearing cookies, site data,
-history or Ctrl+Shift+Del does not touch it. It is removed only if you remove the extension or
-clear its storage manually. Use Export JSON as a backup.
+## Install or update
 
-## Notes
-- Current expiry is read from the page expiry selector (structural XPath first, then stable-class fallback, so Sensibull class-name changes do not break it). The main-page table shows only that expiry.
-  If the right one is missing, choose **Other date...** and pick it.
-- Record fields: date/time, symbol, expiry, expiry profit, MTM, India VIX.
+1. Put `manifest.json` and `content.js` in the extension folder.
+2. Open `chrome://extensions` and turn on Developer mode.
+3. New install: click **Load unpacked** and pick the folder. Update: click **Reload**.
+4. Refresh the Sensibull tab.
+
+**Do not click Remove to update.** Removing the extension deletes all saved records. Export a backup first.
+
+## Data
+
+Records are stored in `chrome.storage.local`. Each record:
+
+```json
+{
+  "id": "uuid",
+  "ts": 1798108353000,
+  "symbol": "NIFTY",
+  "expiry": "2027-01-05",
+  "expiryProfit": 47490,
+  "mtm": 10215,
+  "vix": 12.66,
+  "nifty": 25280.4,
+  "savedAt": 1798108369742
+}
+```
+
+`ts` and `savedAt` are milliseconds since 1970 (UTC).
+
+## Import behaviour
+
+Records are matched on symbol, time and expiry.
+
+- No match: the record is added.
+- Match, and the stored record has no `nifty`: only `nifty` is filled in.
+- Otherwise: skipped. Existing values are never overwritten.
+
+## If something stops showing
+
+The extension finds elements by their position on the page, so a Sensibull redesign can break it. Update these constants in `content.js`:
+
+| Constant | Used for |
+|---|---|
+| `NIFTY_XPATH` | NIFTY spot value |
+| `RANGE_XPATH` | Box where the range lines appear |
+| `EXPIRY_XPATH` | Selected expiry (has a fallback search) |
+| `ANCHOR_SELECTORS` | Position of the record button |
+
+## Known limitation
+
+NIFTY is required when saving, and auto-fill works only for the `NIFTY` symbol. For other symbols, type the NIFTY value by hand.
